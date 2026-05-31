@@ -15,67 +15,64 @@ Trigger this skill whenever the user wants to:
 - "Build a city guide for X, Y, Z"
 - Bookmark a batch of restaurants / sights / shops into per-city guides
 
-Do **not** use this skill for: navigation / directions, single-pin drops,
-sharing guides, or any non-macOS target.
+Do **not** use this skill for: navigation / directions, single-pin drops, sharing guides, or any non-macOS target.
 
 ## Requirements
 
 - macOS, with the **Maps** app **running and frontmost-able**
-- **Accessibility permission** granted to the terminal / host process that
-  runs the MCP server (System Settings -> Privacy & Security -> Accessibility)
+- **Accessibility permission** granted to the terminal / host process that runs the MCP server (System Settings -> Privacy & Security -> Accessibility)
 - The `apple-maps-guides` MCP server registered (see project README)
 
 ## Available Tools (MCP `apple-maps-guides`)
 
 | Tool | Purpose |
 |---|---|
-| `resolve_places(names)` | Geocode names via Nominatim -> `{ name, address, city, country, lat, lon }` |
-| `group_by_city(places)` | Bucket resolved places by city |
 | `list_guides()` | Read existing Guide names from the Maps Library popover |
 | `create_guide(name)` | Create a new Guide |
-| `add_place_to_guide({ placeName, guideName })` | Add a place to an existing Guide via the in-app search modal (no coordinates required) |
-| `process_prompt(names)` | One-shot: restart Maps -> geocode -> group -> ensure guide per city -> add each place; returns a structured summary |
+| `add_place_to_guide({ placeName, guideName })` | Add a place to an existing Guide via the in-app search modal |
+| `process_prompt({ places })` | One-shot: restart Maps -> ensure a guide per city -> add each place; returns a structured summary |
 
-Every UI-driving tool dismisses any open popover / sheet / place card and
-hides the sidebar before returning, so the Maps app is always left clean.
+Every UI-driving tool dismisses any open popover / sheet / place card and hides the sidebar before returning, so the Maps app is always left clean.
 
 ## Procedure
 
-1. **Extract names.** Parse the user prompt into a deduplicated array of
-   location strings. Preserve the user's casing. Do not invent names.
-2. **Prefer one-shot.** In the common case, call `process_prompt({ names })`.
-   It restarts Maps, then geocodes -> groups -> checks existing guides ->
-   creates missing ones -> adds each place. Report the returned summary
-   verbatim to the user.
-3. **Fallback (granular).** If the user wants a preview, dry-run, or partial
-   action, chain the tools manually:
-   1. `resolve_places(names)` -> present resolved + unresolved.
-   2. `group_by_city(places)` -> show the planned per-city buckets.
-   3. `list_guides()` -> identify which cities already have a matching guide
-      (case-insensitive name equality). For each city without a match call
-      `create_guide(city)`, then for each place call
-      `add_place_to_guide({ placeName, guideName })`.
-4. **Dedup rule.** A guide is considered existing when its name equals a
-   resolved city name, case-insensitive, after trimming. Never create a guide
-   that would duplicate an existing one. The MCP applies this rule already
-   inside `process_prompt`.
-5. **Unresolved places.** Always surface places that geocoding failed for
-   (missing city or coordinates). Ask the user whether to retry with a more
-   specific query (e.g. "Louvre, Paris" instead of "Louvre") or skip.
-6. **Final report.** Present a concise summary:
-   - Guides created (new) vs reused (existing)
+**You (the agent) are the geocoder.** The MCP does no name resolution. For every user-supplied label you must decide:
+
+- the **canonical name** Apple Maps will recognise in its search field, and
+- the **city** that name belongs to (also used as the Guide name).
+
+Translate aliases / events / sports teams / transit routes to the underlying venue or landmark. Examples:
+
+| User says | You send |
+|---|---|
+| "Eisbären Berlin" | `{ name: "Mercedes-Benz Arena", city: "Berlin" }` |
+| "Alte Försterei" | `{ name: "Stadion An der Alten Försterei", city: "Berlin" }` |
+| "Tour Eiffel" | `{ name: "Tour Eiffel", city: "Paris" }` |
+| "BVG F10" | `{ name: "BVG-Fähre F10 Wannsee - Kladow", city: "Berlin" }` |
+| "Park Güell" | `{ name: "Park Güell", city: "Barcelona" }` |
+
+### Steps
+
+1. **Extract & disambiguate.** Parse the prompt into a deduplicated array of `{ name, city, country? }` objects. Add `country` only when the city name is ambiguous worldwide (e.g. `"Cambridge"`).
+2. **Call `process_prompt({ places })`.** It restarts Maps, groups by city, checks existing guides via `list_guides`, creates missing ones, and adds each place via the in-app search modal.
+3. **Granular fallback.** Only if the user asks for a preview, dry-run, or partial action:
+   1. `list_guides()` to show existing buckets.
+   2. `create_guide(city)` per missing city.
+   3. `add_place_to_guide({ placeName, guideName })` per place.
+4. **Dedup rule.** A guide is reused when its name equals the supplied city, case-insensitive, after trimming. `process_prompt` enforces this.
+5. **Failures.** A place lands in `failed` when the in-app search returns no result for `name` (sometimes `name, country`). On failure, propose a better name (more specific, English vs local, full address) and ask the user whether to retry.
+6. **Final report.** Concise summary:
+   - Guides created (new) vs reused
    - Places added per guide
    - Places that failed, with the error string
-   - Unresolved input names
 
 ## Constraints
 
-- Never invent coordinates, addresses, or guide names - use only tool outputs.
+- Never invent a city. If you cannot confidently assign one, ask the user.
 - Never split a city across multiple guides in a single run.
-- Do not call `create_guide` without first confirming via `list_guides` (or
-  using `process_prompt`, which handles it).
-- Do not delete, rename, or modify existing guides - this skill is additive
-  only.
+- Do not call `create_guide` directly without first checking `list_guides` (or simply use `process_prompt`, which handles it).
+- Do not delete, rename, or modify existing guides - this skill is additive only.
+- Do not pass the raw user label when you know a better canonical name; the MCP types your `name` verbatim into Maps search.
 
 ## Example
 
@@ -83,9 +80,17 @@ User prompt:
 > Add Tour Eiffel, Louvre, Sagrada Familia, Park Güell to my Apple Maps guides.
 
 Agent:
-1. Names -> `["Tour Eiffel", "Louvre", "Sagrada Familia", "Park Güell"]`
-2. Call `process_prompt({ names })`
+1. Build:
+   ```json
+   [
+     { "name": "Tour Eiffel",     "city": "Paris" },
+     { "name": "Louvre",          "city": "Paris" },
+     { "name": "Sagrada Familia", "city": "Barcelona" },
+     { "name": "Park Güell",      "city": "Barcelona" }
+   ]
+   ```
+2. Call `process_prompt({ places })`.
 3. Report:
    - Guide **Paris** (created): added Tour Eiffel, Louvre
    - Guide **Barcelona** (created): added Sagrada Familia, Park Güell
-   - 0 failures, 0 unresolved
+   - 0 failures

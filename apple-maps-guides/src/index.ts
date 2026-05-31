@@ -5,86 +5,15 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
-import { geocodeMany } from "./geocode.js";
-import { groupByCity } from "./grouping.js";
 import { listGuides, createGuide, addPlaceToGuide } from "./maps.js";
-import { processNames } from "./orchestrator.js";
+import { processPlaces, type PlaceInput } from "./orchestrator.js";
 
 const server = new Server(
-  { name: "apple-maps-guides", version: "0.1.0" },
+  { name: "apple-maps-guides", version: "0.2.0" },
   { capabilities: { tools: {} } },
 );
 
-const ResolvePlacesInput = z.object({
-  names: z.array(z.string().min(1)),
-});
-
-const GroupByCityInput = z.object({
-  places: z.array(z.any()),
-});
-
-const CreateGuideInput = z.object({
-  name: z.string().min(1),
-});
-
-const AddPlaceInput = z.object({
-  placeName: z.string().min(1),
-  guideName: z.string().min(1),
-});
-
-const ProcessPromptInput = z.object({
-  names: z.array(z.string().min(1)),
-});
-
 const TOOLS = [
-  {
-    name: "resolve_places",
-    description:
-      "Geocode a list of place names via Nominatim. Returns enriched place data including city, country, and coordinates.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        names: {
-          type: "array",
-          items: { type: "string", minLength: 1 },
-          description: "Free-form location names (e.g. 'Tour Eiffel').",
-        },
-      },
-      required: ["names"],
-    },
-  },
-  {
-    name: "group_by_city",
-    description:
-      "Group an array of resolved Place objects by city (case-insensitive).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        places: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              query: { type: "string" },
-              ok: { type: "boolean" },
-              name: { type: "string" },
-              address: { type: "string" },
-              city: { type: "string" },
-              country: { type: "string" },
-              countryCode: { type: "string" },
-              administrativeArea: { type: "string" },
-              lat: { type: "number" },
-              lon: { type: "number" },
-              error: { type: "string" },
-              source: { type: "string" },
-            },
-          },
-        },
-      },
-      required: ["places"],
-    },
-  },
   {
     name: "list_guides",
     description:
@@ -117,17 +46,37 @@ const TOOLS = [
   {
     name: "process_prompt",
     description:
-      "End-to-end: geocode names, group by city, ensure a Guide per city (creating if absent), and add each place to its city's Guide. Returns a structured summary.",
+      "End-to-end: restart Maps, group agent-supplied places by city, ensure a Guide per city (creating if absent), and add each place to its city's Guide. The agent is the sole authority on naming and city assignment - this tool does no geocoding.",
     inputSchema: {
       type: "object",
       properties: {
-        names: {
+        places: {
           type: "array",
-          items: { type: "string", minLength: 1 },
-          description: "Location names extracted from the user prompt.",
+          items: {
+            type: "object",
+            properties: {
+              name: {
+                type: "string",
+                minLength: 1,
+                description:
+                  "Canonical name to type into the Maps in-app search (e.g. 'Stadion An der Alten Försterei').",
+              },
+              city: {
+                type: "string",
+                minLength: 1,
+                description: "Target city; also the Guide name.",
+              },
+              country: {
+                type: "string",
+                description:
+                  "Optional country, appended to the search query for extra disambiguation.",
+              },
+            },
+            required: ["name", "city"],
+          },
         },
       },
-      required: ["names"],
+      required: ["places"],
     },
   },
 ];
@@ -136,35 +85,27 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: rawArgs } = request.params;
-  const args = rawArgs ?? {};
+  const args = (rawArgs ?? {}) as Record<string, unknown>;
   try {
     switch (name) {
-      case "resolve_places": {
-        const { names } = ResolvePlacesInput.parse(args);
-        const places = await geocodeMany(names);
-        return jsonResult(places);
-      }
-      case "group_by_city": {
-        const { places } = GroupByCityInput.parse(args);
-        return jsonResult(groupByCity(places));
-      }
       case "list_guides": {
         const guides = await listGuides();
         return jsonResult({ guides });
       }
       case "create_guide": {
-        const { name: guideName } = CreateGuideInput.parse(args);
+        const guideName = requireString(args, "name");
         await createGuide(guideName);
         return jsonResult({ created: guideName });
       }
       case "add_place_to_guide": {
-        const parsed = AddPlaceInput.parse(args);
-        await addPlaceToGuide(parsed);
-        return jsonResult({ added: parsed.placeName, guide: parsed.guideName });
+        const placeName = requireString(args, "placeName");
+        const guideName = requireString(args, "guideName");
+        await addPlaceToGuide({ placeName, guideName });
+        return jsonResult({ added: placeName, guide: guideName });
       }
       case "process_prompt": {
-        const { names } = ProcessPromptInput.parse(args);
-        const summary = await processNames(names);
+        const places = parsePlaces(args.places);
+        const summary = await processPlaces(places);
         return jsonResult(summary);
       }
       default:
@@ -174,6 +115,48 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     return errorResult((err as Error).message);
   }
 });
+
+/**
+ * Require a non-empty string field on a parsed-args object.
+ * @param obj Arguments object.
+ * @param field Field name to read.
+ */
+function requireString(obj: Record<string, unknown>, field: string): string {
+  const v = obj[field];
+  if (typeof v !== "string" || v.trim() === "") {
+    throw new Error(`Missing or empty required string field: ${field}`);
+  }
+  return v;
+}
+
+/**
+ * Validate and coerce the `places` argument of `process_prompt`.
+ * @param raw Unknown input array from the MCP request.
+ */
+function parsePlaces(raw: unknown): PlaceInput[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("`places` must be a non-empty array");
+  }
+  return raw.map((item, i) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error(`places[${i}]: expected object`);
+    }
+    const o = item as Record<string, unknown>;
+    const name = o.name;
+    const city = o.city;
+    const country = o.country;
+    if (typeof name !== "string" || name.trim() === "") {
+      throw new Error(`places[${i}].name: required non-empty string`);
+    }
+    if (typeof city !== "string" || city.trim() === "") {
+      throw new Error(`places[${i}].city: required non-empty string`);
+    }
+    if (country !== undefined && typeof country !== "string") {
+      throw new Error(`places[${i}].country: must be a string if present`);
+    }
+    return { name, city, country };
+  });
+}
 
 /**
  * Wrap a JSON-serialisable value into the MCP tool-result envelope.

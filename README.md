@@ -1,6 +1,6 @@
 # apple-maps-guides
 
-**MCP server** and **skill** that adds places to the macOS **Maps** app's Guides, one Guide per city. The agent extracts location names from the user prompt, geocodes them (Nominatim / OpenStreetMap), groups them by city, ensures a matching Guide exists, and adds each place via the Maps in-app search modal.
+**MCP server** and **skill** that adds places to the macOS **Maps** app's Guides, one Guide per city. The calling agent disambiguates each user-supplied label into `{ name, city }`, and the MCP drives Apple Maps via AppleScript UI scripting to create/reuse a Guide per city and add each place via the in-app search modal.
 
 > ⚠️ Apple Maps has no public API for Guides. Writes are performed via
 > AppleScript UI scripting. Fragile by nature: requires Accessibility
@@ -18,8 +18,6 @@
 │   └── src/
 │       ├── index.ts                     # MCP entry, tool registration
 │       ├── runtime.ts                   # process spawn helpers
-│       ├── geocode.ts                   # Nominatim wrapper
-│       ├── grouping.ts                  # group/dedup by city
 │       ├── maps.ts                      # AppleScript wrappers
 │       ├── orchestrator.ts              # process_prompt logic
 │       └── applescript/
@@ -57,20 +55,30 @@ In chat:
 
 > Add Tour Eiffel, Louvre, Sagrada Familia, and Park Güell to my Apple Maps guides.
 
-The agent will invoke the `apple-maps-guides` skill, which calls `process_prompt` on the MCP. Expected outcome: two Guides ("Paris", "Barcelona") created (or reused if present), each populated.
+The agent invokes the `apple-maps-guides` skill, decides the canonical name
+and city for each label, and calls `process_prompt({ places })`. Expected
+outcome: two Guides ("Paris", "Barcelona") created (or reused if present),
+each populated.
+
+## How geocoding works
+
+There is no geocoder in the MCP. The **calling agent** maps each user label
+to `{ name, city, country? }` using world knowledge, then sends the
+structured array to `process_prompt`. This eliminates the wrong-hamlet
+matches that a public Nominatim lookup produced (e.g. `"Alte Försterei"`
+matching a Mecklenburg hamlet instead of the FC Union Berlin stadium) and
+removes the network dependency.
 
 ## MCP Tools
 
 | Tool | Purpose |
 |---|---|
-| `resolve_places(names)` | Geocode names via Nominatim |
-| `group_by_city(places)` | Bucket places by city |
 | `list_guides()` | Read Guide names from the Maps Library popover |
 | `create_guide(name)` | Create a new Guide |
-| `add_place_to_guide({ placeName, guideName })` | Add a place to an existing Guide (in-app search modal, no coordinates needed) |
-| `process_prompt(names)` | End-to-end orchestrator: restart Maps -> geocode -> group -> ensure guide per city -> add each place |
+| `add_place_to_guide({ placeName, guideName })` | Add a place to an existing Guide (in-app search modal) |
+| `process_prompt({ places })` | End-to-end: restart Maps -> ensure guide per city -> add each place. `places: [{ name, city, country? }]` |
 
-After every tool call that drives the Maps UI (`list_guides`, `create_guide`, `add_place_to_guide`, `process_prompt`), the AppleScripts dismiss any open popover / sheet / place card and hide the sidebar, leaving Maps in a clean state.
+After every tool call that drives the Maps UI, the AppleScripts dismiss any open popover / sheet / place card and hide the sidebar, leaving Maps in a clean state.
 
 ## Notes
 
@@ -79,8 +87,6 @@ After every tool call that drives the Maps UI (`list_guides`, `create_guide`, `a
 - **Locale coverage.** AppleScripts include English / French / Spanish /
   German menu labels. Extend the `viewMenus` / `showItems` / `hideItems`
   arrays in `src/applescript/*.applescript` to add more.
-- **Sequential geocoding.** Nominatim TOS allows 1 req/s; the server
-  throttles requests automatically.
 - **Maps app version.** Verified against macOS Tahoe (mid-2025+). Earlier
   Big Sur / Monterey / Sonoma releases used a different sidebar layout and
   are not supported.
@@ -92,9 +98,6 @@ After every tool call that drives the Maps UI (`list_guides`, `create_guide`, `a
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
   | bun run apple-maps-guides/src/index.ts
 
-# 2. Geocoder smoke test
-cd apple-maps-guides && bun -e "import('./src/geocode.ts').then(m => m.geocodeOne('Tour Eiffel').then(console.log))"
-
-# 3. Read current guides (Maps must be running)
+# 2. Read current guides (Maps must be running)
 osascript apple-maps-guides/src/applescript/list_guides.applescript
 ```
