@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "apple-maps-guides": {
+      "type": "stdio",
+      "command": "bun",
+      "args": [
+        "run",
+        "${workspaceFolder}/apple-maps-guides/src/index.ts"
+      ]
+    }
+  }
+}
