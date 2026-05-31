@@ -10,7 +10,7 @@
 on run argv
 	my ensureMapsFront()
 	my openGuidesSection()
-	delay 0.8
+	delay 0.01
 	set rawLabels to my collectAllLabels()
 	my closeAll()
 	set guideNames to my extractGuideNames(rawLabels)
@@ -23,16 +23,15 @@ end run
 -- Activate Maps, wait for window 1, and ensure the sidebar is visible.
 on ensureMapsFront()
 	tell application "Maps" to activate
-	delay 0.4
 	tell application "System Events"
 		tell process "Maps"
 			set frontmost to true
 		end tell
-		repeat with i from 1 to 25
+		repeat with i from 1 to 30
 			try
 				if (exists window 1 of process "Maps") then exit repeat
 			end try
-			delay 0.2
+			delay 0.01
 		end repeat
 	end tell
 	my showSidebar()
@@ -50,7 +49,7 @@ on showSidebar()
 				repeat with si in showItems
 					try
 						click menu item si of menu 1 of menu bar item vm of menu bar 1
-						delay 0.3
+						delay 0.01
 						return
 					end try
 				end repeat
@@ -167,7 +166,7 @@ on closeAll()
 				try
 					key code 53 -- Escape
 				end try
-				delay 0.15
+				delay 0.01
 			end repeat
 			set hideItems to {"Hide Sidebar", "Masquer la barre latérale", "Ocultar barra lateral", "Seitenleiste ausblenden"}
 			set viewMenus to {"View", "Présentation", "Affichage", "Vista", "Darstellung"}
@@ -175,7 +174,7 @@ on closeAll()
 				repeat with hi in hideItems
 					try
 						click menu item hi of menu 1 of menu bar item vm of menu bar 1
-						delay 0.2
+				        delay 0.01
 						return
 					end try
 				end repeat

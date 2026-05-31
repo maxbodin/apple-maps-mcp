@@ -5,11 +5,7 @@ import { dirname, resolve } from "node:path";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-/** Absolute path to the package root (one level above `src/`). */
-export const PROJECT_ROOT = resolve(__dirname, "..");
-
-/** Absolute path to the AppleScript directory. */
-export const APPLESCRIPT_DIR = resolve(PROJECT_ROOT, "src", "applescript");
+const APPLESCRIPT_DIR = resolve(__dirname, "..", "src", "applescript");
 
 /** Result of a child-process invocation. */
 export interface RunResult {
@@ -23,23 +19,23 @@ export interface RunResult {
  * Spawn a child process and capture stdout/stderr.
  * @param cmd Executable to run.
  * @param args Command-line arguments.
- * @param opts Optional timeout (ms) and stdin input.
+ * @param timeoutMs Optional hard timeout in milliseconds (SIGKILL on expiry).
  */
-export function run(
+function run(
   cmd: string,
   args: string[],
-  opts: { timeoutMs?: number; input?: string } = {},
+  timeoutMs?: number,
 ): Promise<RunResult> {
   return new Promise((resolvePromise) => {
     const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    const timer = opts.timeoutMs
+    const timer = timeoutMs
       ? setTimeout(() => {
           try {
             child.kill("SIGKILL");
           } catch {}
-        }, opts.timeoutMs)
+        }, timeoutMs)
       : null;
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
@@ -47,9 +43,6 @@ export function run(
       if (timer) clearTimeout(timer);
       resolvePromise({ ok: code === 0, stdout, stderr, code });
     });
-    if (opts.input !== undefined) {
-      child.stdin.write(opts.input);
-    }
     child.stdin.end();
   });
 }
@@ -66,5 +59,5 @@ export async function runAppleScript(
   timeoutMs = 30_000,
 ): Promise<RunResult> {
   const scriptPath = resolve(APPLESCRIPT_DIR, scriptName);
-  return run("osascript", [scriptPath, ...args], { timeoutMs });
+  return run("osascript", [scriptPath, ...args], timeoutMs);
 }

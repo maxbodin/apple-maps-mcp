@@ -30,7 +30,7 @@ export function groupByCity(places: Place[]): CityGroup[] {
  * Normalise a guide name for case-insensitive equality.
  * @param name Raw guide name.
  */
-export function normalizeGuideName(name: string): string {
+function normalizeGuideName(name: string): string {
   return name.trim().toLowerCase();
 }
 

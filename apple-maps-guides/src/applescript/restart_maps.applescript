@@ -17,20 +17,20 @@ on restartMaps()
 			end if
 		end tell
 	end try
-	-- Wait until the process is fully gone (max ~5s).
-	repeat with i from 1 to 25
+	-- Wait until the process is fully gone.
+	repeat with i from 1 to 30
 		try
 			tell application "System Events"
 				if not (exists (process "Maps")) then exit repeat
 			end tell
 		end try
-		delay 0.2
+		delay 0.02
 	end repeat
-	delay 0.3
+	delay 0.02
 	-- Relaunch.
 	tell application "Maps" to activate
-	-- Wait for a window (max ~10s).
-	repeat with i from 1 to 50
+	-- Wait for a window.
+	repeat with i from 1 to 60
 		try
 			tell application "System Events"
 				tell process "Maps"
@@ -38,7 +38,6 @@ on restartMaps()
 				end tell
 			end tell
 		end try
-		delay 0.2
+		delay 0.1
 	end repeat
-	delay 0.5
 end restartMaps

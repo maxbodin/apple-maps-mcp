@@ -1,23 +1,18 @@
-import { z } from "zod";
-
-/** Zod schema for a geocoded place. */
-export const PlaceSchema = z.object({
-  query: z.string(),
-  ok: z.boolean(),
-  source: z.string().optional(),
-  name: z.string().optional(),
-  address: z.string().optional(),
-  city: z.string().optional(),
-  country: z.string().optional(),
-  countryCode: z.string().optional(),
-  administrativeArea: z.string().optional(),
-  lat: z.number().optional(),
-  lon: z.number().optional(),
-  error: z.string().optional(),
-});
-
 /** A geocoded place returned by the Nominatim backend. */
-export type Place = z.infer<typeof PlaceSchema>;
+export interface Place {
+  query: string;
+  ok: boolean;
+  source?: string;
+  name?: string;
+  address?: string;
+  city?: string;
+  country?: string;
+  countryCode?: string;
+  administrativeArea?: string;
+  lat?: number;
+  lon?: number;
+  error?: string;
+}
 
 // Geocoding backend: Nominatim (OpenStreetMap).
 //
