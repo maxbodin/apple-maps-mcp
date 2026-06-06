@@ -98,6 +98,9 @@ export async function processPlaces(
         added.push({ name: place.name });
       } catch (err) {
         failed.push({ name: place.name, error: (err as Error).message });
+        try {
+          await restartMaps();
+        } catch {}
       }
     }
 

@@ -1,5 +1,20 @@
 import { runAppleScript } from "./runtime.js";
 
+/** German-specific replacements applied before generic diacritic stripping. */
+const GERMAN_MAP: Record<string, string> = {
+  ä: "ae", ö: "oe", ü: "ue", ß: "ss",
+  Ä: "Ae", Ö: "Oe", Ü: "Ue",
+};
+
+/** Replace diacritics and special characters with ASCII equivalents. */
+function toAscii(s: string): string {
+  // German-specific transliterations first
+  let out = s.replace(/[äöüßÄÖÜ]/g, (ch) => GERMAN_MAP[ch] ?? ch);
+  // Strip remaining combining marks (é→e, ñ→n, etc.)
+  out = out.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return out;
+}
+
 /**
  * Quit and relaunch the macOS Maps app, then wait for its window. Called at
  * the entry point of every skill invocation to start from a clean UI state.
@@ -68,7 +83,7 @@ export async function addPlaceToGuide(args: {
 
   const result = await runAppleScript(
     "add_to_guide.applescript",
-    [placeQuery, trimmedGuide],
+    [toAscii(placeQuery), trimmedGuide],
     180_000,
   );
   if (!result.ok) {

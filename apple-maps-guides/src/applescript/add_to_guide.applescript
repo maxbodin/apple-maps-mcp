@@ -9,9 +9,12 @@
 --   3. Click the "+" button (description "Ajouter à la liste") to open the
 --      "Enregistrer dans Guides" search sheet.
 --   4. Type <placeQuery> in the search field, wait for results.
---   5. Click the first result's "ajouter" button.
+--   5. Click the "ajouter" button of the first search result.
 --   6. Click "OK" to dismiss the sheet.
 --   7. Close popovers, place cards and the sidebar.
+
+use framework "Foundation"
+use scripting additions
 
 on run argv
 	if (count of argv) < 2 then error "add_to_guide: usage: <placeQuery> <guideName>"
@@ -20,18 +23,21 @@ on run argv
 	if placeQuery is "" then error "add_to_guide: empty place query"
 	if guideName is "" then error "add_to_guide: empty guide name"
 
-	my ensureMapsFront()
-	my openGuidesSection()
-	delay 0.01
-	my openGuideByName(guideName)
-	delay 0.02
-	my clickAddToList()
-	my waitForLabel("Enregistrer dans Guides", 20)
-	my typeSearchAndAddFirst(placeQuery)
-	delay 0.05
-	my clickOK()
-	delay 0.1
-	my closeAll()
+	try
+		my ensureMapsFront()
+		my openGuidesSection()
+		my openGuideByName(guideName)
+		my clickAddToList()
+		my waitForLabel("Enregistrer dans Guides", 20)
+		my typeSearchAndAddFirst(placeQuery)
+		my clickOK()
+		my closeAll()
+	on error errMsg number errNum
+		try
+			my closeAll()
+		end try
+		error errMsg number errNum
+	end try
 	return "ok:" & placeQuery & " -> " & guideName
 end run
 
@@ -40,7 +46,6 @@ end run
 -- Activate Maps, wait for window 1, and ensure the sidebar is visible.
 on ensureMapsFront()
 	tell application "Maps" to activate
-	delay 0.02
 	tell application "System Events"
 		tell process "Maps"
 			set frontmost to true
@@ -49,7 +54,7 @@ on ensureMapsFront()
 			try
 				if (exists window 1 of process "Maps") then exit repeat
 			end try
-			delay 0.02
+			delay 0.01
 		end repeat
 	end tell
 	my showSidebar()
@@ -65,7 +70,6 @@ on showSidebar()
 				repeat with si in showItems
 					try
 						click menu item si of menu 1 of menu bar item vm of menu bar 1
-						delay 0.02
 						return
 					end try
 				end repeat
@@ -79,8 +83,26 @@ on openGuidesSection()
 	set sidebarLabels to {"Guides", "Itinéraires", "Repères", "Guías", "Führer"}
 	tell application "System Events"
 		tell process "Maps"
-			set hit to my findByLabel(window 1, sidebarLabels, 0, 30)
-			if hit is not missing value then my clickElement(hit)
+			set hit to missing value
+			try
+				set els to entire contents of window 1
+				repeat with e in els
+					try
+						set d to description of e
+						if d is not missing value then
+							set ds to d as text
+							if sidebarLabels contains ds then
+								set hit to contents of e
+								exit repeat
+							end if
+						end if
+					end try
+				end repeat
+			end try
+			if hit is not missing value then
+				my clickElement(hit)
+				delay 2
+			end if
 		end tell
 	end tell
 end openGuidesSection
@@ -119,7 +141,7 @@ on openGuideByName(guideName)
 					end repeat
 				end try
 				if target is not missing value then exit repeat
-				delay 0.02
+				delay 1
 			end repeat
 			if target is missing value then
 				error "add_to_guide: guide row not found for '" & guideName & "'"
@@ -156,7 +178,7 @@ on clickAddToList()
 					end repeat
 				end try
 				if candidate is not missing value then exit repeat
-				delay 0.02
+				delay 1
 			end repeat
 			if candidate is missing value then
 				error "add_to_guide: '+' (Ajouter à la liste) button not found"
@@ -166,33 +188,61 @@ on clickAddToList()
 	end tell
 end clickAddToList
 
--- Locate the search field, type the query, wait for results, click the first
--- result's "ajouter" button.
+-- Locate the search field, type the query, wait for results, then click the
+-- first (topmost) result.
 on typeSearchAndAddFirst(placeQuery)
+	set tf to my findSearchTextField()
+	if tf is missing value then
+		error "add_to_guide: search text field not found"
+	end if
 	tell application "System Events"
 		tell process "Maps"
-			set tf to my findSearchTextField()
-			if tf is missing value then
-				error "add_to_guide: search text field not found"
-			end if
 			try
 				set focused of tf to true
 			end try
 			try
 				click tf
 			end try
-			delay 0.02
 			try
 				keystroke "a" using {command down}
-				delay 0.01
 				key code 51 -- delete
-				delay 0.01
 			end try
-			keystroke placeQuery
-			delay 0.02 -- wait for results to populate
+		end tell
+	end tell
+	my pasteText(placeQuery)
+	delay 2
 
-			set addBtn to missing value
-			repeat with attempt from 1 to 20
+	set sawAnyRows to false
+	repeat with attempt from 1 to 80
+		if (my countResultButtons()) > 0 then
+			set sawAnyRows to true
+			try
+				my clickFirstAjouter(placeQuery)
+				return
+			on error
+				delay 0.2
+			end try
+		end if
+		delay 0.2
+	end repeat
+
+	if sawAnyRows then
+		error "add_to_guide: could not click a stable 'ajouter' result for '" & placeQuery & "'"
+	else
+		error "add_to_guide: no search result with 'ajouter' button for '" & placeQuery & "'"
+	end if
+end typeSearchAndAddFirst
+
+-- Re-enumerate the front window, collect every "ajouter" AXButton sorted
+-- by vertical position, and click the topmost one. This avoids using any
+-- cached element reference (which can yield -10000 if Maps re-rendered the
+-- result list between collection and click).
+on clickFirstAjouter(placeQuery)
+	set btns to {}
+	tell application "System Events"
+		tell process "Maps"
+			repeat with attempt from 1 to 5
+				set btns to {}
 				try
 					set els to entire contents of window 1
 					repeat with e in els
@@ -205,23 +255,110 @@ on typeSearchAndAddFirst(placeQuery)
 							try
 								set d to description of e
 								if d is not missing value and (d as text) is "ajouter" then
-									set addBtn to contents of e
-									exit repeat
+									try
+										set p to position of e
+										set end of btns to {contents of e, item 2 of p}
+									end try
 								end if
 							end try
 						end if
 					end repeat
 				end try
-				if addBtn is not missing value then exit repeat
-				delay 0.01
+				if (count of btns) = 0 then
+					delay 1
+				else
+					set btns to my sortByY(btns)
+					set targetBtn to item 1 of item 1 of btns
+					try
+						my clickElement(targetBtn)
+						return
+					on error
+						delay 1
+					end try
+				end if
 			end repeat
-			if addBtn is missing value then
-				error "add_to_guide: no search result with 'ajouter' button for '" & placeQuery & "'"
-			end if
-			my clickElement(addBtn)
+			error "add_to_guide: could not click 'ajouter' button for '" & placeQuery & "'"
 		end tell
 	end tell
-end typeSearchAndAddFirst
+end clickFirstAjouter
+
+-- In-place insertion sort of {{ref, y}, ...} by y ascending.
+on sortByY(lst)
+	set n to count of lst
+	if n ≤ 1 then return lst
+	set out to lst
+	repeat with i from 2 to n
+		set cur to item i of out
+		set j to i - 1
+		repeat while j ≥ 1 and (item 2 of (item j of out)) > (item 2 of cur)
+			set item (j + 1) of out to item j of out
+			set j to j - 1
+		end repeat
+		set item (j + 1) of out to cur
+	end repeat
+	return out
+end sortByY
+
+-- Count the "ajouter" AXButtons currently visible in the front window. Used
+-- to poll until search results have rendered.
+on countResultButtons()
+	set n to 0
+	tell application "System Events"
+		tell process "Maps"
+			try
+				set els to entire contents of window 1
+				repeat with e in els
+					try
+						set r to role of e
+					on error
+						set r to ""
+					end try
+					if r is "AXButton" then
+						try
+							set d to description of e
+							if d is not missing value and (d as text) is "ajouter" then
+								set n to n + 1
+							end if
+						end try
+					end if
+				end repeat
+			end try
+		end tell
+	end tell
+	return n
+end countResultButtons
+
+-- Paste text via the clipboard. `keystroke` fails with -10000 on non-ASCII
+-- characters (e.g. German umlauts), so route everything through Cmd-V.
+on pasteText(s)
+	set prevClip to ""
+	try
+		set prevClip to the clipboard
+	end try
+	set the clipboard to s
+	delay 0.1
+	set pasted to false
+	tell application "System Events"
+		tell process "Maps"
+			repeat with attempt from 1 to 3
+				try
+					keystroke "v" using {command down}
+					set pasted to true
+					exit repeat
+				on error
+					delay 0.5
+				end try
+			end repeat
+		end tell
+	end tell
+	if pasted is false then
+		error "add_to_guide: failed to paste query text"
+	end if
+	delay 0.1
+	try
+		set the clipboard to prevClip
+	end try
+end pasteText
 
 -- Find the search field in the search sheet. Description is "Plans d'Apple"
 -- before focus, "champ de recherche" after focus.
@@ -289,7 +426,7 @@ on clickOK()
 					end repeat
 				end try
 				if okBtn is not missing value then exit repeat
-				delay 0.02
+				delay 0.5
 			end repeat
 			if okBtn is missing value then
 				error "add_to_guide: OK button not found"
@@ -310,7 +447,6 @@ on closeAll()
 				try
 					key code 53 -- Escape
 				end try
-				delay 0.02
 			end repeat
 			set hideItems to {"Hide Sidebar", "Masquer la barre latérale", "Ocultar barra lateral", "Seitenleiste ausblenden"}
 			set viewMenus to {"View", "Présentation", "Affichage", "Vista", "Darstellung"}
@@ -318,7 +454,6 @@ on closeAll()
 				repeat with hi in hideItems
 					try
 						click menu item hi of menu 1 of menu bar item vm of menu bar 1
-						delay 0.02
 						return
 					end try
 				end repeat
@@ -345,80 +480,31 @@ on waitForLabel(desc, maxIterations)
 						end try
 					end repeat
 				end try
-				delay 0.02
+				delay 1
 			end repeat
 		end tell
 	end tell
 	error "add_to_guide: timed out waiting for label '" & desc & "'"
 end waitForLabel
 
--- Bounded DFS that returns the first element whose accessible label matches
--- one of `candidates`.
-on findByLabel(parent, candidates, depth, maxDepth)
-	if depth > maxDepth then return missing value
-	tell application "System Events"
-		set kids to {}
-		try
-			set kids to UI elements of parent
-		end try
-		repeat with k in kids
-			set lbl to my elementLabel(k)
-			if lbl is not "" and (candidates contains lbl) then
-				return contents of k
-			end if
-			set hit to my findByLabel(k, candidates, depth + 1, maxDepth)
-			if hit is not missing value then return hit
-		end repeat
-	end tell
-	return missing value
-end findByLabel
-
--- Read the accessible label of an element.
-on elementLabel(el)
-	tell application "System Events"
-		try
-			set v to description of el
-			if v is not missing value then
-				set s to v as text
-				if s is not "" then return s
-			end if
-		end try
-		try
-			set v to name of el
-			if v is not missing value then
-				set s to v as text
-				if s is not "" then return s
-			end if
-		end try
-		try
-			set v to title of el
-			if v is not missing value then
-				set s to v as text
-				if s is not "" then return s
-			end if
-		end try
-		try
-			set v to value of el
-			if v is not missing value then
-				set s to v as text
-				if s is not "" then return s
-			end if
-		end try
-	end tell
-	return ""
-end elementLabel
-
--- Click an element, falling back to AXPress.
+-- Click an element, falling back to AXPress. Raises if both attempts fail
+-- so the caller surfaces the real underlying AppleEvent error instead of
+-- silently doing nothing.
 on clickElement(el)
+	set lastErr to ""
 	tell application "System Events"
 		try
 			click el
 			return true
+		on error errMsg
+			set lastErr to errMsg
 		end try
 		try
 			perform action "AXPress" of el
 			return true
+		on error errMsg
+			set lastErr to errMsg
 		end try
 	end tell
-	return false
+	error "add_to_guide: clickElement failed: " & lastErr
 end clickElement

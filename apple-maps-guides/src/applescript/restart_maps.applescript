@@ -24,9 +24,8 @@ on restartMaps()
 				if not (exists (process "Maps")) then exit repeat
 			end tell
 		end try
-		delay 0.02
+		delay 0.01
 	end repeat
-	delay 0.02
 	-- Relaunch.
 	tell application "Maps" to activate
 	-- Wait for a window.
@@ -38,6 +37,6 @@ on restartMaps()
 				end tell
 			end tell
 		end try
-		delay 0.1
+		delay 0.05
 	end repeat
 end restartMaps
